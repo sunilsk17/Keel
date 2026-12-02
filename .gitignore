@@ -1,0 +1,17 @@
+# Build output
+/bin/
+/dist/
+
+# Local experiment scratch space (published results live in experiments/results)
+/experiments/out/
+/experiments/real/runs/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
