@@ -2,6 +2,7 @@ package system
 
 import (
 	"testing"
+	"time"
 
 	"github.com/sunilsk17/Keel/replica"
 )
@@ -27,7 +28,11 @@ func TestParse(t *testing.T) {
 	if err != nil || s.Keel.Admission || s.Keel.RetryAfter == 0 || !s.Policy.HonorRetryAfter {
 		t.Fatalf("K5: %+v %v", s, err)
 	}
-	for _, bad := range []string{"K9", "keel-K7", "K1/rr", "baseline/slow"} {
+	s, err = Parse("keel/target=40ms")
+	if err != nil || s.Keel.QueueTarget != 40*time.Millisecond || s.Keel.LatencyTarget != 40*time.Millisecond || !s.Keel.Admission {
+		t.Fatalf("keel/target=40ms: %+v %v", s, err)
+	}
+	for _, bad := range []string{"K9", "keel-K7", "K1/rr", "baseline/slow", "baseline/target=40ms", "keel/target=x", "keel/target=-1s"} {
 		if _, err := Parse(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

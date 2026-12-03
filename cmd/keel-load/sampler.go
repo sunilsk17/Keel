@@ -112,8 +112,9 @@ func (s *sampler) sample(ctx context.Context, rec *recorder, now time.Time) {
 		d := diff(st.Work, p.Work)
 		if id == leadSt.ID {
 			// Commit rates come from the leader alone: a follower catching up
-			// after a pause applies a backlog that was committed earlier.
-			b.commits = d.AppliedCmds - min(d.AppliedCmds, d.DupApplied)
+			// after a pause applies a backlog that was committed earlier. As
+			// in the simulator, commits include duplicates.
+			b.commits = d.AppliedCmds
 			b.duplicates = d.DupApplied
 		}
 		b.proposed += d.Proposed

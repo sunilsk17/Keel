@@ -16,10 +16,10 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
-	"github.com/sunilsk17/Keel/internal/bugs"
 	"maps"
 	"slices"
 
+	"github.com/sunilsk17/Keel/internal/bugs"
 	"github.com/sunilsk17/Keel/wire"
 )
 

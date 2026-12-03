@@ -22,11 +22,11 @@ package replica
 import (
 	"errors"
 	"fmt"
-	"github.com/sunilsk17/Keel/internal/bugs"
 	"math/rand/v2"
 	"time"
 
 	"github.com/sunilsk17/Keel/api"
+	"github.com/sunilsk17/Keel/internal/bugs"
 	"github.com/sunilsk17/Keel/keel"
 	"github.com/sunilsk17/Keel/kv"
 	"github.com/sunilsk17/Keel/raft"

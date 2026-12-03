@@ -85,7 +85,8 @@ func mapCmd(args []string) error {
 	bw := bufio.NewWriter(w)
 	defer bw.Flush()
 	fmt.Fprintln(bw, "system,trigger,factor,rate,duration_s,seed,goodput_before,goodput_after,ratio_after,"+
-		"amplification_after,p99_after_ms,recovered,recovery_s,elections,duplicates_after,late_after")
+		"amplification_after,p50_after_ms,p99_after_ms,gaveup_after,leader_util_after,"+
+		"recovered,recovery_s,elections,duplicates_after,late_after")
 
 	rows := make([]string, len(jobs))
 	errs := make([]error, len(jobs))
@@ -151,9 +152,11 @@ func runMapJob(j mapJob, none bool, kind sim.TriggerKind, factor float64, warmup
 	if !ok {
 		recS = -1
 	}
-	return fmt.Sprintf("%s,%s,%g,%g,%g,%d,%.1f,%.1f,%.4f,%.3f,%.2f,%t,%.2f,%d,%.1f,%.1f",
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	return fmt.Sprintf("%s,%s,%g,%g,%g,%d,%.1f,%.1f,%.4f,%.3f,%.2f,%.2f,%.1f,%.3f,%t,%.2f,%d,%.1f,%.1f",
 		j.system.Name, name, factor, j.rate, j.duration.Seconds(), j.seed,
 		before.Goodput, after.Goodput, after.GoodputRatio, after.Amplification,
-		float64(after.P99)/float64(time.Millisecond), ok && after.GoodputRatio >= sim.RecoveryThreshold,
+		ms(after.P50), ms(after.P99), after.GaveUp, after.LeaderUtil,
+		ok && after.GoodputRatio >= sim.RecoveryThreshold,
 		recS, all.Elections, after.Duplicates, after.Late), nil
 }

@@ -7,6 +7,7 @@ package system
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sunilsk17/Keel/client"
 	"github.com/sunilsk17/Keel/keel"
@@ -45,10 +46,15 @@ func mustParse(spec string) System {
 //	keel-K3         every mechanism except the listed ones
 //
 // K1 is the priority inbox, K2 deadline dropping, K3 retry coalescing, K4
-// admission control and K5 clients that honor retry hints. A suffix
-// "/rr" uses a round-robin inbox instead of FIFO when K1 is off, and a
-// suffix "/aggressive", "/backoff" or "/pushback" overrides the client
-// policy, for example "baseline/rr/aggressive".
+// admission control and K5 clients that honor retry hints. Suffixes modify
+// the system:
+//
+//	/rr                 round-robin inbox instead of FIFO (K1 off only)
+//	/aggressive         client policy override; also /backoff, /pushback
+//	/target=40ms        admission control's queueing-delay and commit-latency
+//	                    targets (K4 only; the default is 20ms)
+//
+// for example "baseline/rr/aggressive" or "keel/target=40ms".
 func Parse(spec string) (System, error) {
 	parts := strings.Split(spec, "/")
 	on := map[string]bool{}
@@ -94,6 +100,17 @@ func Parse(spec string) (System, error) {
 		sys.Policy = client.Pushback()
 	}
 	for _, mod := range parts[1:] {
+		if v, ok := strings.CutPrefix(mod, "target="); ok {
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				return System{}, fmt.Errorf("system %q: bad target %q", spec, v)
+			}
+			if !on["K4"] {
+				return System{}, fmt.Errorf("system %q: target= needs K4", spec)
+			}
+			sys.Keel.QueueTarget, sys.Keel.LatencyTarget = d, d
+			continue
+		}
 		if mod == "rr" {
 			if on["K1"] {
 				return System{}, fmt.Errorf("system %q: /rr conflicts with K1", spec)

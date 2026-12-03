@@ -13,9 +13,11 @@ import (
 // from the replica's Work counters, so the model covers exactly the work the
 // real code performs and nothing else.
 //
-// The defaults are calibrated against the TCP implementation running with a
-// synthetic per-command execution cost (see docs/simulator.md); the
-// calibration experiment compares the two.
+// The default costs put the simulated cluster's capacity at about 5,000
+// writes per second. The TCP implementation, given the same synthetic
+// 100 µs execution cost per command, reaches about 6,000 on a 4-core VM
+// (see docs/experiments.md), so experiments compare the two at the same
+// fraction of capacity.
 type CostModel struct {
 	Iteration time.Duration // fixed overhead of one loop iteration
 	Tick      time.Duration // processing a clock tick

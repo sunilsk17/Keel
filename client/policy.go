@@ -74,7 +74,7 @@ type Next struct {
 	Delay time.Duration
 	// SwitchTarget is set when the next attempt should go to a different
 	// replica: the leader named in the response if there is one, otherwise
-	// the next replica in rotation.
+	// a randomly chosen one (see Targets).
 	SwitchTarget bool
 }
 

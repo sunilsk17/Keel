@@ -3,9 +3,10 @@ package raft
 import (
 	"errors"
 	"fmt"
-	"github.com/sunilsk17/Keel/internal/bugs"
 	"math/rand/v2"
 	"slices"
+
+	"github.com/sunilsk17/Keel/internal/bugs"
 )
 
 var (

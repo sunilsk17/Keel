@@ -187,9 +187,6 @@ func TestCampaign(t *testing.T) {
 	}
 }
 
-// TestLeaderPauseMetastability checks the main result as a
-// regression test: at 60% load a two-second leader pause leaves the
-// baseline with no goodput long after the pause ends, while Keel recovers.
 // TestLeaderPauseMetastability checks the main result: at 80%
 // of capacity, a 2 s leader pause leaves the baseline in a sustained
 // failure after the trigger has ended, while Keel recovers. (At 60-70% of
@@ -213,6 +210,30 @@ func TestLeaderPauseMetastability(t *testing.T) {
 	}
 	if r := ratio(system.Keel()); r < 0.95 {
 		t.Errorf("keel did not recover (goodput ratio %.2f)", r)
+	}
+}
+
+// TestShortPauseMetastability checks that a leader pause too short to cause
+// an election is enough to leave the baseline in a metastable failure at
+// 40% of capacity, and that Keel recovers from it.
+func TestShortPauseMetastability(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	run := func(sys system.System) (float64, uint64) {
+		sc := shortScenario(sys, 2000, 20*time.Second)
+		sc.Triggers = []Trigger{{Kind: Pause, At: 5 * time.Second, For: 400 * time.Millisecond}}
+		res, err := Run(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Window(15*time.Second, 20*time.Second).GoodputRatio, res.Window(0, 20*time.Second).Elections
+	}
+	if r, el := run(system.Baseline()); r > 0.1 || el != 0 {
+		t.Errorf("baseline: goodput ratio %.2f with %d elections; expected a metastable failure without failover", r, el)
+	}
+	if r, el := run(system.Keel()); r < 0.95 || el != 0 {
+		t.Errorf("keel: goodput ratio %.2f with %d elections; expected recovery without failover", r, el)
 	}
 }
 
