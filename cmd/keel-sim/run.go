@@ -56,7 +56,7 @@ func defaultFactor(k sim.TriggerKind) float64 {
 
 func runCmd(args []string) error {
 	fs := newFlags("run")
-	spec := fs.String("system", "baseline", "system specification (see sim.ParseSystem)")
+	spec := fs.String("system", "baseline", "system specification (see package system)")
 	rate := fs.Float64("rate", 3000, "offered load, operations per second")
 	duration := fs.Duration("duration", 30*time.Second, "length of the run after the first election")
 	seed := fs.Uint64("seed", 1, "random seed")

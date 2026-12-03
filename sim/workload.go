@@ -2,7 +2,6 @@ package sim
 
 import (
 	"math/rand/v2"
-	"slices"
 	"time"
 
 	"github.com/sunilsk17/Keel/api"
@@ -37,7 +36,7 @@ type session struct {
 	nextSeq  uint64
 	ackFloor uint64
 	open     map[uint64]bool
-	target   raft.NodeID
+	targets  *client.Targets
 }
 
 // ack returns the lowest sequence number whose result the session still
@@ -95,7 +94,7 @@ func newLoadGen(c *Cluster, w Workload, rec *Recorder, members []raft.NodeID) *l
 	for i := range max(w.Sessions, 1) {
 		g.sessions = append(g.sessions, &session{
 			id: uint64(i + 1), nextSeq: 1, ackFloor: 1, open: make(map[uint64]bool),
-			target: members[i%len(members)],
+			targets: client.NewTargets(members, i, g.rng),
 		})
 	}
 	return g
@@ -142,7 +141,7 @@ func (g *loadGen) send(o *op) {
 	req := api.Request{ID: o.reqID, Command: o.cmd, Budget: g.w.Policy.Budget(c.Now() - o.start), Attempt: uint32(o.attempt)}
 	g.byReq[o.reqID] = o
 	g.rec.attempt(c.Now(), o.attempt > 1)
-	c.Send(o.s.target, req, g.response)
+	c.Send(o.s.targets.Current(), req, g.response)
 	id := o.reqID
 	c.After(g.w.Policy.AttemptTimeout, func() {
 		if o.reqID == id && o.state == opPending {
@@ -180,7 +179,7 @@ func (g *loadGen) failed(o *op, resp *api.Response) {
 		return
 	}
 	if next.SwitchTarget {
-		o.s.target = g.nextTarget(o.s.target, resp)
+		o.s.targets.Switch(resp, nil)
 	}
 	if next.Delay <= 0 {
 		g.send(o)
@@ -191,14 +190,6 @@ func (g *loadGen) failed(o *op, resp *api.Response) {
 			g.send(o)
 		}
 	})
-}
-
-func (g *loadGen) nextTarget(cur raft.NodeID, resp *api.Response) raft.NodeID {
-	if resp != nil && resp.Leader != 0 && resp.Leader != cur {
-		return resp.Leader
-	}
-	i := slices.Index(g.members, cur)
-	return g.members[(i+1)%len(g.members)]
 }
 
 func (g *loadGen) finish(o *op) {

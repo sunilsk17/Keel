@@ -3,7 +3,6 @@ package sim
 import (
 	"fmt"
 	"math/rand/v2"
-	"slices"
 	"time"
 
 	"github.com/sunilsk17/Keel/api"
@@ -45,10 +44,11 @@ type histOp struct {
 }
 
 func newHistClient(c *Cluster, index int, policy client.RetryPolicy, keys int, members []raft.NodeID, history *[]lincheck.KVOp) *histClient {
+	rng := rand.New(rand.NewPCG(c.opts.Seed, uint64(index)<<8|0x68))
 	return &histClient{
-		c: c, index: index, policy: policy, keys: keys, members: members, history: history,
-		rng:     rand.New(rand.NewPCG(c.opts.Seed, uint64(index)<<8|0x68)),
-		sess:    session{id: uint64(1_000_000 + index), nextSeq: 1, ackFloor: 1, open: map[uint64]bool{}, target: members[index%len(members)]},
+		c: c, index: index, policy: policy, keys: keys, members: members, history: history, rng: rng,
+		sess: session{id: uint64(1_000_000 + index), nextSeq: 1, ackFloor: 1, open: map[uint64]bool{},
+			targets: client.NewTargets(members, index, rng)},
 		lastVal: make(map[string]string),
 	}
 }
@@ -80,6 +80,9 @@ func (h *histClient) next() {
 		h.sess.nextSeq++
 	}
 	h.cur = &histOp{in: in, cmd: cmd, call: h.c.Now()}
+	if t := h.sess.targets; h.unstarted(t.Current()) {
+		t.Random(h.unstarted)
+	}
 	h.send()
 }
 
@@ -91,7 +94,7 @@ func (h *histClient) send() {
 		o.cmd.Ack = h.sess.ack()
 	}
 	req := api.Request{ID: o.reqID, Command: o.cmd, Budget: h.policy.Budget(h.c.Now() - o.call), Attempt: uint32(o.attempt)}
-	h.c.Send(h.sess.target, req, h.response)
+	h.c.Send(h.sess.targets.Current(), req, h.response)
 	id := o.reqID
 	h.c.After(h.policy.AttemptTimeout, func() {
 		if h.cur == o && o.reqID == id {
@@ -132,12 +135,7 @@ func (h *histClient) failed(resp *api.Response) {
 		return
 	}
 	if next.SwitchTarget {
-		if resp != nil && resp.Leader != 0 && resp.Leader != h.sess.target {
-			h.sess.target = resp.Leader
-		} else {
-			i := slices.Index(h.members, h.sess.target)
-			h.sess.target = h.members[(i+1)%len(h.members)]
-		}
+		h.sess.targets.Switch(resp, h.unstarted)
 	}
 	h.c.After(next.Delay, func() {
 		if h.cur == o && o.reqID == 0 {
@@ -145,6 +143,11 @@ func (h *histClient) failed(resp *api.Response) {
 		}
 	})
 }
+
+// unstarted reports whether a spare node has never been started. A client
+// is configured with the servers that exist, not with machines that have
+// yet to be provisioned.
+func (h *histClient) unstarted(id raft.NodeID) bool { return !h.c.nodes[id].started }
 
 func (h *histClient) record(o *histOp, out lincheck.KVOutput, ret int64) {
 	*h.history = append(*h.history, lincheck.KVOp{

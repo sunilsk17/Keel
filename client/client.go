@@ -62,7 +62,7 @@ type Client struct {
 	mu       sync.Mutex
 	closed   bool
 	conns    map[raft.NodeID]*conn
-	target   raft.NodeID
+	targets  *Targets
 	nextReq  uint64
 	nextSeq  uint64
 	ackFloor uint64
@@ -100,7 +100,7 @@ func New(cfg Config) (*Client, error) {
 		c.ids = append(c.ids, id)
 	}
 	slices.Sort(c.ids)
-	c.target = c.ids[int(cfg.ID%uint64(len(c.ids)))]
+	c.targets = NewTargets(c.ids, int(cfg.ID%uint64(len(c.ids))), c.rng)
 	return c, nil
 }
 
@@ -196,7 +196,7 @@ func (c *Client) Do(ctx context.Context, cmd kv.Command) (kv.Result, error) {
 	start := time.Now()
 	for attempt := 1; ; attempt++ {
 		c.mu.Lock()
-		target := c.target
+		target := c.targets.Current()
 		id := c.nextReq + 1
 		c.nextReq++
 		if cmd.Op.IsWrite() {
@@ -224,16 +224,14 @@ func (c *Client) Do(ctx context.Context, cmd kv.Command) (kv.Result, error) {
 
 		c.mu.Lock()
 		next := c.cfg.Policy.After(attempt, time.Since(start), resp, c.rng)
-		if next.SwitchTarget && c.target == target {
-			if resp != nil && resp.Leader != raft.None && resp.Leader != target {
-				if _, ok := c.cfg.Servers[resp.Leader]; ok {
-					c.target = resp.Leader
+		// Another operation may have moved on already.
+		if next.SwitchTarget && c.targets.Current() == target {
+			if resp != nil {
+				if _, known := c.cfg.Servers[resp.Leader]; !known {
+					resp.Leader = raft.None
 				}
 			}
-			if c.target == target {
-				i := slices.Index(c.ids, target)
-				c.target = c.ids[(i+1)%len(c.ids)]
-			}
+			c.targets.Switch(resp, nil)
 		}
 		c.mu.Unlock()
 		if next.GiveUp {

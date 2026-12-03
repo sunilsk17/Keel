@@ -24,8 +24,11 @@ type CheckConfig struct {
 	Settle time.Duration
 	// FaultEvery is the mean time between fault actions.
 	FaultEvery time.Duration
-	Clients    int
-	Keys       int
+	// Clients is the typical number of clients; each seed draws between
+	// half and twice as many. Keys is the minimum key space, which grows
+	// with the clients drawn.
+	Clients int
+	Keys    int
 	// Membership enables adding and removing voters.
 	Membership bool
 	// CheckBudget bounds the linearizability search per key.
@@ -111,46 +114,94 @@ func Check(cfg CheckConfig) *CheckResult {
 	}
 	opts.InboxCap = 64 + prng.IntN(1024)
 	opts.Cost.Batch = 1 + prng.IntN(64)
-	res.Params = fmt.Sprintf("snapshot=%d entries/msg=%d inflight=%d apply=%d heartbeat=%d election=%d prevote=%v checkquorum=%v inbox=%d batch=%d",
+	// The number of clients varies around the configured one: more clients
+	// mean more writes in flight, so larger uncommitted suffixes and
+	// larger apply backlogs at a new leader.
+	nclients := max(cfg.Clients/2, 1) + prng.IntN(cfg.Clients*3/2+1)
+	// Keys grow with clients so that each key's history stays small enough
+	// for the linearizability checker to decide.
+	nkeys := max(cfg.Keys, (nclients+1)/2)
+	res.Params = fmt.Sprintf("snapshot=%d entries/msg=%d inflight=%d apply=%d heartbeat=%d election=%d prevote=%v checkquorum=%v inbox=%d batch=%d clients=%d keys=%d",
 		opts.Replica.SnapshotEvery, opts.Replica.MaxEntriesPerMsg, opts.Replica.MaxInflightMsgs,
 		opts.Replica.MaxApplyPerProcess, opts.Replica.HeartbeatTicks, opts.Replica.ElectionTicks,
-		opts.Replica.PreVote, opts.Replica.CheckQuorum, opts.InboxCap, opts.Cost.Batch)
+		opts.Replica.PreVote, opts.Replica.CheckQuorum, opts.InboxCap, opts.Cost.Batch, nclients, nkeys)
 	sys := cfg.System
 	opts.Replica.Keel = sys.Keel
 	opts.Discipline = sys.Discipline
 	c := New(opts)
 	rng := c.Rand()
 
+	// Event-triggered crashes. Faults injected at random times rarely land
+	// in the narrow windows where Raft's subtler rules matter, so some
+	// crashes are tied to protocol events instead.
+	crashLater := func(n *Node, delay time.Duration, why string) {
+		id, inc := n.id, n.inc
+		c.After(delay, func() {
+			if n.inc == inc && n.up && c.Now() < cfg.Faults {
+				c.Crash(id)
+				res.Faults++
+				res.Trace = append(res.Trace, fmt.Sprintf("%8.3fs crash %s %d", c.Now().Seconds(), why, id))
+			}
+		})
+	}
+	type armed struct {
+		inc   uint64
+		delay time.Duration
+		why   string
+	}
+	onApply := make(map[raft.NodeID]armed)
+	// armApply crashes node n delay after the next entry it applies. A
+	// zero delay crashes it within the iteration that applied the entry,
+	// so the messages and replies of that iteration are never sent.
+	armApply := func(n *Node, delay time.Duration, why string) {
+		onApply[n.id] = armed{n.inc, delay, why}
+	}
+	c.OnApply(func(n *Node, e raft.Entry) {
+		if a, ok := onApply[n.id]; ok {
+			delete(onApply, n.id)
+			if a.inc == n.inc {
+				crashLater(n, a.delay, a.why)
+			}
+		}
+	})
 	c.OnRole(func(n *Node, ss raft.SoftState, term uint64) {
 		if ss.State != raft.StateLeader {
 			return
 		}
 		res.Elections++
-		// Crashing a leader shortly after its election, before its first
-		// entry has replicated, leaves divergent uncommitted suffixes behind:
-		// the situation in which commit rules and vote restrictions matter.
-		if c.Now() < cfg.Faults && rng.IntN(3) == 0 {
-			id, inc := n.id, n.inc
-			delay := time.Duration(rng.IntN(20_000)) * time.Microsecond
-			c.After(delay, func() {
-				if n.inc == inc && n.up && c.Now() < cfg.Faults {
-					c.Crash(id)
-					res.Faults++
-					res.Trace = append(res.Trace, fmt.Sprintf("%8.3fs crash new leader %d", c.Now().Seconds(), id))
-				}
-			})
+		if c.Now() >= cfg.Faults {
+			return
+		}
+		switch rng.IntN(6) {
+		case 0, 1:
+			// Crashing a leader shortly after its election, before its first
+			// entry has replicated, leaves divergent uncommitted suffixes
+			// behind: the situation in which commit rules and vote
+			// restrictions matter.
+			crashLater(n, time.Duration(rng.IntN(20_000))*time.Microsecond, "new leader")
+		case 2:
+			// Crashing it at its first commit, before the commit index has
+			// propagated, is the schedule of Figure 8 in the Raft paper.
+			armApply(n, applyDelay(rng), "new leader at first commit")
 		}
 	})
 
 	var history []lincheck.KVOp
-	policy := sys.Policy
-	policy.AttemptTimeout = 60 * time.Millisecond
-	policy.Deadline = 1500 * time.Millisecond
-	policy.MaxAttempts = 0
 	members := c.IDs()
-	clients := make([]*histClient, cfg.Clients)
+	clients := make([]*histClient, nclients)
 	for i := range clients {
-		clients[i] = newHistClient(c, i, policy, cfg.Keys, members, &history)
+		// Most clients time out quickly and retry elsewhere. A patient
+		// client keeps waiting on a deposed leader, which is how it can
+		// receive an answer that leader should never have given.
+		policy := sys.Policy
+		policy.AttemptTimeout = 60 * time.Millisecond
+		policy.Deadline = 1500 * time.Millisecond
+		if prng.IntN(3) == 0 {
+			policy.AttemptTimeout = time.Duration(200+prng.IntN(1300)) * time.Millisecond
+			policy.Deadline = 3 * policy.AttemptTimeout
+		}
+		policy.MaxAttempts = 0
+		clients[i] = newHistClient(c, i, policy, nkeys, members, &history)
 		c.After(time.Duration(i)*time.Millisecond, clients[i].next)
 	}
 
@@ -173,7 +224,9 @@ func Check(cfg CheckConfig) *CheckResult {
 		if c.Now() >= cfg.Faults {
 			return
 		}
-		injectFault(c, cfg, rng, removed, trace)
+		injectFault(c, cfg, rng, removed, trace, func(id raft.NodeID, delay time.Duration) {
+			armApply(c.nodes[id], delay, "leader after commit")
+		})
 		gap := time.Duration(rng.ExpFloat64() * float64(cfg.FaultEvery))
 		c.After(gap, inject)
 	}
@@ -226,7 +279,18 @@ func Check(cfg CheckConfig) *CheckResult {
 	return finishCheck(c, res, history, cfg)
 }
 
-func injectFault(c *Cluster, cfg CheckConfig, rng interface{ IntN(int) int }, removed map[raft.NodeID]bool, trace func(string, ...any)) {
+// applyDelay draws the delay of a commit-triggered crash: half the time
+// within the committing iteration, otherwise up to two milliseconds later,
+// after replies have left but possibly before followers learn the commit.
+func applyDelay(rng interface{ IntN(int) int }) time.Duration {
+	if rng.IntN(2) == 0 {
+		return 0
+	}
+	return time.Duration(rng.IntN(2000)) * time.Microsecond
+}
+
+func injectFault(c *Cluster, cfg CheckConfig, rng interface{ IntN(int) int }, removed map[raft.NodeID]bool,
+	trace func(string, ...any), armApply func(raft.NodeID, time.Duration)) {
 	var running, down, members []raft.NodeID
 	for _, id := range c.ids {
 		n := c.nodes[id]
@@ -249,7 +313,7 @@ func injectFault(c *Cluster, cfg CheckConfig, rng interface{ IntN(int) int }, re
 		}
 		return pick(running)
 	}
-	switch rng.IntN(13) {
+	switch rng.IntN(14) {
 	case 0, 1:
 		if len(running) > 0 {
 			id := victim()
@@ -307,8 +371,15 @@ func injectFault(c *Cluster, cfg CheckConfig, rng interface{ IntN(int) int }, re
 		if len(running) > 0 {
 			id := pick(running)
 			f := float64(1 + rng.IntN(20))
-			c.SetSlowdown(id, 1, f)
-			trace("slow disk %d x%.0f", id, f)
+			if rng.IntN(2) == 0 {
+				c.SetSlowdown(id, 1, f)
+				trace("slow disk %d x%.0f", id, f)
+			} else {
+				// A slow processor makes a node fall behind in applying what
+				// it knows is committed.
+				c.SetSlowdown(id, f, 1)
+				trace("slow cpu %d x%.0f", id, f)
+			}
 		}
 	case 11, 12:
 		if !cfg.Membership {
@@ -336,6 +407,12 @@ func injectFault(c *Cluster, cfg CheckConfig, rng interface{ IntN(int) int }, re
 				removed[id] = true
 				trace("remove voter %d", id)
 			}
+		}
+	case 13:
+		if lead := c.Leader(); lead != 0 {
+			d := applyDelay(rng)
+			armApply(lead, d)
+			trace("arm: crash leader %d %v after its next commit", lead, d)
 		}
 	}
 }

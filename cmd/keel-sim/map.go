@@ -23,7 +23,7 @@ type mapJob struct {
 func mapCmd(args []string) error {
 	fs := newFlags("map")
 	systems := fs.String("systems", "baseline,keel", "comma-separated system specifications")
-	trigger := fs.String("trigger", "pause", "trigger kind")
+	trigger := fs.String("trigger", "pause", "trigger kind, or none for steady state")
 	factor := fs.Float64("factor", 0, "trigger severity (default depends on the kind)")
 	rates := fs.String("rates", "1000,1500,2000,2500,3000,3500,4000,4500", "offered loads, operations per second")
 	durations := fs.String("durations", "0.25s,0.5s,1s,2s,4s,8s", "trigger durations")
@@ -34,9 +34,14 @@ func mapCmd(args []string) error {
 	out := fs.String("out", "-", "CSV file, or - for standard output")
 	fs.Parse(args)
 
-	kind, err := sim.ParseTrigger(*trigger)
-	if err != nil {
-		return err
+	// "none" measures steady state: no trigger, one row per rate and seed.
+	none := *trigger == "none"
+	var kind sim.TriggerKind
+	var err error
+	if !none {
+		if kind, err = sim.ParseTrigger(*trigger); err != nil {
+			return err
+		}
 	}
 	f := *factor
 	if f == 0 {
@@ -49,6 +54,9 @@ func mapCmd(args []string) error {
 	ds, err := parseDurations(*durations)
 	if err != nil {
 		return err
+	}
+	if none {
+		ds, f = []time.Duration{0}, 0
 	}
 	var jobs []mapJob
 	for _, spec := range csvList(*systems) {
@@ -91,7 +99,7 @@ func mapCmd(args []string) error {
 		go func() {
 			defer wg.Done()
 			for i := range next {
-				rows[i], errs[i] = runMapJob(jobs[i], kind, f, *warmup, *observe)
+				rows[i], errs[i] = runMapJob(jobs[i], none, kind, f, *warmup, *observe)
 				mu.Lock()
 				done++
 				if done%20 == 0 || done == len(jobs) {
@@ -116,13 +124,17 @@ func mapCmd(args []string) error {
 	return nil
 }
 
-func runMapJob(j mapJob, kind sim.TriggerKind, factor float64, warmup, observe time.Duration) (string, error) {
+func runMapJob(j mapJob, none bool, kind sim.TriggerKind, factor float64, warmup, observe time.Duration) (string, error) {
 	sc := sim.Scenario{
 		Options:  sim.DefaultOptions(),
 		Workload: sim.DefaultWorkload(j.rate),
 		Duration: warmup + j.duration + observe,
-		Triggers: []sim.Trigger{{Kind: kind, At: warmup, For: j.duration, Factor: factor}},
 		Bucket:   100 * time.Millisecond,
+	}
+	name := "none"
+	if !none {
+		sc.Triggers = []sim.Trigger{{Kind: kind, At: warmup, For: j.duration, Factor: factor}}
+		name = kind.String()
 	}
 	sc.Options.Seed = j.seed
 	sc.Use(j.system)
@@ -140,7 +152,7 @@ func runMapJob(j mapJob, kind sim.TriggerKind, factor float64, warmup, observe t
 		recS = -1
 	}
 	return fmt.Sprintf("%s,%s,%g,%g,%g,%d,%.1f,%.1f,%.4f,%.3f,%.2f,%t,%.2f,%d,%.1f,%.1f",
-		j.system.Name, kind, factor, j.rate, j.duration.Seconds(), j.seed,
+		j.system.Name, name, factor, j.rate, j.duration.Seconds(), j.seed,
 		before.Goodput, after.Goodput, after.GoodputRatio, after.Amplification,
 		float64(after.P99)/float64(time.Millisecond), ok && after.GoodputRatio >= sim.RecoveryThreshold,
 		recS, all.Elections, after.Duplicates, after.Late), nil

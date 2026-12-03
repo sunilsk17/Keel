@@ -190,12 +190,17 @@ func TestCampaign(t *testing.T) {
 // TestLeaderPauseMetastability checks the main result as a
 // regression test: at 60% load a two-second leader pause leaves the
 // baseline with no goodput long after the pause ends, while Keel recovers.
+// TestLeaderPauseMetastability checks the main result: at 80%
+// of capacity, a 2 s leader pause leaves the baseline in a sustained
+// failure after the trigger has ended, while Keel recovers. (At 60-70% of
+// capacity the baseline's fate depends on the seed; see the metastability
+// map.)
 func TestLeaderPauseMetastability(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
 	ratio := func(sys system.System) float64 {
-		sc := shortScenario(sys, 3000, 20*time.Second)
+		sc := shortScenario(sys, 4000, 20*time.Second)
 		sc.Triggers = []Trigger{{Kind: Pause, At: 5 * time.Second, For: 2 * time.Second}}
 		res, err := Run(sc)
 		if err != nil {

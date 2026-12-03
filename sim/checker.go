@@ -98,9 +98,14 @@ func (k *checker) role(n *Node, ss raft.SoftState, term uint64) {
 			continue
 		}
 		t, err := rn.Term(i)
-		if err != nil || t != d.term {
-			k.violate("leader completeness: leader %d of term %d lacks committed entry %d (term %d), has term %d err %v",
-				n.id, term, i, d.term, t, err)
+		switch {
+		case err != nil:
+			k.violate("leader completeness: leader %d of term %d lacks committed entry %d (term %d): %v",
+				n.id, term, i, d.term, err)
+			return
+		case t != d.term:
+			k.violate("leader completeness: leader %d of term %d lacks committed entry %d (term %d), has term %d",
+				n.id, term, i, d.term, t)
 			return
 		}
 	}
