@@ -1,0 +1,8 @@
+bug,seed,oracle,directed
+commit-prev-term,,missed,figure-8:leader completeness
+vote-any-log,5,leader completeness,
+forget-vote,17,election safety,
+read-no-quorum,92,linearizability,deposed-leader-read:linearizability
+no-dedup,4,linearizability,
+answer-lost-entry,21,linearizability,
+read-before-apply,,missed,read-during-apply-backlog:linearizability
