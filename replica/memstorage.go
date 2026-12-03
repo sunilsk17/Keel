@@ -37,7 +37,13 @@ func (s *MemStorage) Save(rd *raft.Ready) error {
 		for n > 0 && s.ents[n-1].Index >= first {
 			n--
 		}
-		s.ents = append(s.ents[:n:n], rd.Entries...)
+		if n < len(s.ents) {
+			// Replacing a suffix: copy, so that a State handed out earlier
+			// keeps the entries it had.
+			s.ents = append(s.ents[:n:n], rd.Entries...)
+		} else {
+			s.ents = append(s.ents, rd.Entries...)
+		}
 	}
 	if !rd.HardState.IsEmpty() {
 		s.hs = rd.HardState

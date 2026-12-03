@@ -86,6 +86,40 @@ func TestInflightLimitAndAIMD(t *testing.T) {
 	}
 }
 
+func TestRetryHintAdapts(t *testing.T) {
+	cfg := Full()
+	c := New(cfg, 1)
+	c.BecameLeader(0)
+	now := time.Duration(0)
+	// Every request has queued too long: the hint doubles each interval up
+	// to the cap.
+	for range 10 {
+		for range 20 {
+			c.Admit(now, now-time.Second, false)
+		}
+		now += cfg.AdjustInterval
+		c.Tick(now)
+	}
+	if c.RetryHint() != cfg.MaxRetryAfter {
+		t.Fatalf("hint %v, want cap %v", c.RetryHint(), cfg.MaxRetryAfter)
+	}
+	_, hint := c.Admit(now, now-time.Second, false)
+	if hint < cfg.MaxRetryAfter || hint >= 2*cfg.MaxRetryAfter {
+		t.Fatalf("jittered hint %v outside [%v, %v)", hint, cfg.MaxRetryAfter, 2*cfg.MaxRetryAfter)
+	}
+	// Load subsides: the hint decays back to the base.
+	for range 10 {
+		for range 20 {
+			c.Admit(now, now, false)
+		}
+		now += cfg.AdjustInterval
+		c.Tick(now)
+	}
+	if c.RetryHint() != cfg.RetryAfter {
+		t.Fatalf("hint %v, want base %v", c.RetryHint(), cfg.RetryAfter)
+	}
+}
+
 func TestAbandonedReleasesSlots(t *testing.T) {
 	c := New(Full(), 1)
 	c.BecameLeader(0)

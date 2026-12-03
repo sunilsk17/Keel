@@ -113,7 +113,9 @@ func (l *raftLog) slice(lo uint64, maxEntries int, maxBytes uint64) ([]Entry, er
 			}
 		}
 	}
-	return ents, nil
+	// Capping the capacity keeps a holder of the slice from writing into
+	// the log's backing array.
+	return ents[:len(ents):len(ents)], nil
 }
 
 // findConflict returns the index of the first entry in ents that is either
@@ -183,10 +185,14 @@ func (l *raftLog) append(ents ...Entry) {
 		panic(fmt.Sprintf("raft: appending at %d leaves a gap after %d", first, l.lastIndex()))
 	}
 	keep := first - l.offset - 1
-	// Limiting the capacity forces a fresh backing array when entries are
-	// overwritten, so slices previously handed out in messages or Ready values
-	// never observe the change.
-	l.entries = append(l.entries[:keep:keep], ents...)
+	if keep < uint64(len(l.entries)) {
+		// Overwriting a suffix: limiting the capacity forces a fresh backing
+		// array, so slices previously handed out in messages or Ready values
+		// never observe the change.
+		l.entries = append(l.entries[:keep:keep], ents...)
+	} else {
+		l.entries = append(l.entries, ents...)
+	}
 	if l.stabled >= first {
 		l.stabled = first - 1
 	}
@@ -208,7 +214,7 @@ func (l *raftLog) unstable() []Entry {
 	if l.stabled >= l.lastIndex() {
 		return nil
 	}
-	return l.entries[l.stabled-l.offset:]
+	return l.entries[l.stabled-l.offset : len(l.entries) : len(l.entries)]
 }
 
 func (l *raftLog) hasNextCommitted() bool { return l.committed > l.applied }
@@ -220,7 +226,7 @@ func (l *raftLog) nextCommitted() []Entry {
 		// still waiting to be applied by the driver.
 		return nil
 	}
-	return l.entries[l.applied-l.offset : l.committed-l.offset]
+	return l.entries[l.applied-l.offset : l.committed-l.offset : l.committed-l.offset]
 }
 
 // restore discards the whole log and starts over from a snapshot.

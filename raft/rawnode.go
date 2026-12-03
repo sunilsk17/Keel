@@ -118,6 +118,9 @@ func (rn *RawNode) Ready() Ready {
 		rd.Snapshot = r.pendingSnapshot
 	} else {
 		rd.CommittedEntries = r.log.nextCommitted()
+		if n := r.maxCommitted; n > 0 && len(rd.CommittedEntries) > n {
+			rd.CommittedEntries = rd.CommittedEntries[:n:n]
+		}
 	}
 	if ss := r.softState(); ss != rn.prevSoft {
 		rd.SoftState = &ss

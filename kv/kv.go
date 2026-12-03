@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"github.com/sunilsk17/Keel/internal/bugs"
 	"maps"
 	"slices"
 
@@ -212,7 +213,7 @@ func (s *Store) Apply(index uint64, c Command) (res Result, dup bool) {
 		s.Duplicates++
 		return Result{Status: StatusStale}, true
 	}
-	if r, ok := sess.results[c.Seq]; ok {
+	if r, ok := sess.results[c.Seq]; ok && !bugs.On(bugs.NoDedup) {
 		s.Duplicates++
 		return r, true
 	}

@@ -3,6 +3,7 @@ package raft
 import (
 	"errors"
 	"fmt"
+	"github.com/sunilsk17/Keel/internal/bugs"
 	"math/rand/v2"
 	"slices"
 )
@@ -41,6 +42,10 @@ type Config struct {
 	// MaxInflightMsgs bounds the number of unacknowledged MsgApps per follower
 	// in the replicate state.
 	MaxInflightMsgs int
+	// MaxCommittedPerReady bounds the number of committed entries handed out
+	// in one Ready, so that a large commit does not stall the driver's event
+	// loop. Zero means no limit.
+	MaxCommittedPerReady int
 	// Rand supplies randomness for election timeouts. Deterministic tests and
 	// the simulator pass a seeded source.
 	Rand *rand.Rand
@@ -109,11 +114,12 @@ type raft struct {
 	electionElapsed           int
 	heartbeatElapsed          int
 
-	preVote     bool
-	checkQuorum bool
-	maxEntries  int
-	maxBytes    uint64
-	maxInflight int
+	preVote      bool
+	checkQuorum  bool
+	maxEntries   int
+	maxBytes     uint64
+	maxInflight  int
+	maxCommitted int
 
 	// pendingConfIndex is the index of the latest membership change the
 	// leader proposed; another may not be proposed until it commits.
@@ -158,6 +164,7 @@ func newRaft(cfg Config, st PersistentState) (*raft, error) {
 		maxEntries:       cfg.MaxEntriesPerMsg,
 		maxBytes:         cfg.MaxBytesPerMsg,
 		maxInflight:      cfg.MaxInflightMsgs,
+		maxCommitted:     cfg.MaxCommittedPerReady,
 		reads:            newReadQueue(),
 		rand:             cfg.Rand,
 	}
@@ -265,6 +272,9 @@ func (r *raft) syncProgress() {
 func (r *raft) promotable() bool { return r.conf().Contains(r.id) }
 
 func (r *raft) hardState() HardState {
+	if bugs.On(bugs.ForgetVote) {
+		return HardState{Term: r.term, Commit: r.log.committed}
+	}
 	return HardState{Term: r.term, Vote: r.vote, Commit: r.log.committed}
 }
 
@@ -530,7 +540,7 @@ func (r *raft) handleVote(m Message) {
 	canVote := r.vote == m.From ||
 		(r.vote == None && r.lead == None) ||
 		(m.Type == MsgPreVote && m.Term > r.term)
-	if canVote && r.log.isUpToDate(m.Index, m.LogTerm) {
+	if canVote && (r.log.isUpToDate(m.Index, m.LogTerm) || bugs.On(bugs.VoteAnyLog)) {
 		// The response carries the requested term so a pre-candidate can tell
 		// which round it belongs to. For a real vote it equals r.term.
 		r.send(Message{Type: respType, To: m.From, Term: m.Term})
@@ -794,7 +804,7 @@ func (r *raft) maybeCommit() bool {
 	if mci <= r.log.committed {
 		return false
 	}
-	if t, err := r.log.term(mci); err != nil || t != r.term {
+	if t, err := r.log.term(mci); err != nil || (t != r.term && !bugs.On(bugs.CommitPrevTerm)) {
 		return false
 	}
 	r.log.commitTo(mci)
@@ -886,7 +896,7 @@ func (r *raft) readIndex(ctx uint64) error {
 func (r *raft) issueRead(ctx uint64) {
 	conf := r.conf()
 	self := conf.Contains(r.id)
-	if self && conf.Quorum() == 1 {
+	if (self && conf.Quorum() == 1) || bugs.On(bugs.ReadNoQuorum) {
 		r.readStates = append(r.readStates, ReadState{Index: r.log.committed, Ctx: ctx})
 		return
 	}

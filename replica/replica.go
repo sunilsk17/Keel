@@ -11,7 +11,8 @@
 //  3. Call Process. It proposes the admitted writes, issues one ReadIndex for
 //     the admitted reads, persists through Storage, applies committed entries,
 //     answers clients through their Reply callbacks and returns the peer
-//     messages to send.
+//     messages to send. If HasReady still reports work afterwards, the next
+//     iteration should start without waiting for new events.
 //
 // The production server (package server) and the simulator (package sim) are
 // two such runtimes, so the code under test in simulation is the code that
@@ -21,6 +22,7 @@ package replica
 import (
 	"errors"
 	"fmt"
+	"github.com/sunilsk17/Keel/internal/bugs"
 	"math/rand/v2"
 	"time"
 
@@ -40,6 +42,12 @@ type Config struct {
 	MaxEntriesPerMsg int
 	MaxBytesPerMsg   uint64
 	MaxInflightMsgs  int
+	// MaxApplyPerProcess bounds the number of committed entries one call to
+	// Process applies. A large commit (for example after a follower catches
+	// up) is then applied over several iterations instead of stalling the
+	// event loop, and with it heartbeats, for the whole batch. Zero means no
+	// limit.
+	MaxApplyPerProcess int
 	// SnapshotEvery triggers log compaction after this many entries have
 	// been applied since the previous snapshot. Zero disables compaction.
 	SnapshotEvery uint64
@@ -54,17 +62,18 @@ type Config struct {
 // check-quorum enabled and Keel disabled.
 func DefaultConfig(id raft.NodeID) Config {
 	return Config{
-		ID:               id,
-		ElectionTicks:    50,
-		HeartbeatTicks:   5,
-		PreVote:          true,
-		CheckQuorum:      true,
-		MaxEntriesPerMsg: 512,
-		MaxBytesPerMsg:   1 << 20,
-		MaxInflightMsgs:  256,
-		SnapshotEvery:    20000,
-		Sessions:         kv.DefaultLimits,
-		Seed:             uint64(id),
+		ID:                 id,
+		ElectionTicks:      50,
+		HeartbeatTicks:     5,
+		PreVote:            true,
+		CheckQuorum:        true,
+		MaxEntriesPerMsg:   512,
+		MaxBytesPerMsg:     1 << 20,
+		MaxInflightMsgs:    256,
+		MaxApplyPerProcess: 256,
+		SnapshotEvery:      20000,
+		Sessions:           kv.DefaultLimits,
+		Seed:               uint64(id),
 	}
 }
 
@@ -169,6 +178,9 @@ type Replica struct {
 
 	snapIndex uint64
 	work      Work
+	// dupBase carries the duplicate count of state machines replaced by
+	// snapshots, so that Work stays cumulative.
+	dupBase uint64
 }
 
 // New restores a replica from persisted state.
@@ -184,15 +196,16 @@ func New(cfg Config, storage Storage, st raft.PersistentState) (*Replica, error)
 		}
 	}
 	rn, err := raft.NewRawNode(raft.Config{
-		ID:               cfg.ID,
-		ElectionTick:     cfg.ElectionTicks,
-		HeartbeatTick:    cfg.HeartbeatTicks,
-		PreVote:          cfg.PreVote,
-		CheckQuorum:      cfg.CheckQuorum,
-		MaxEntriesPerMsg: cfg.MaxEntriesPerMsg,
-		MaxBytesPerMsg:   cfg.MaxBytesPerMsg,
-		MaxInflightMsgs:  cfg.MaxInflightMsgs,
-		Rand:             rand.New(rand.NewPCG(cfg.Seed, uint64(cfg.ID))),
+		ID:                   cfg.ID,
+		ElectionTick:         cfg.ElectionTicks,
+		HeartbeatTick:        cfg.HeartbeatTicks,
+		PreVote:              cfg.PreVote,
+		CheckQuorum:          cfg.CheckQuorum,
+		MaxEntriesPerMsg:     cfg.MaxEntriesPerMsg,
+		MaxBytesPerMsg:       cfg.MaxBytesPerMsg,
+		MaxInflightMsgs:      cfg.MaxInflightMsgs,
+		MaxCommittedPerReady: cfg.MaxApplyPerProcess,
+		Rand:                 rand.New(rand.NewPCG(cfg.Seed, uint64(cfg.ID))),
 	}, st)
 	if err != nil {
 		return nil, err
@@ -223,7 +236,7 @@ func (r *Replica) Config() Config { return r.cfg }
 // Work returns cumulative work counters.
 func (r *Replica) Work() Work {
 	w := r.work
-	w.DupApplied = r.store.Duplicates
+	w.DupApplied = r.dupBase + r.store.Duplicates
 	return w
 }
 
@@ -381,13 +394,19 @@ func (r *Replica) flush(now time.Duration) {
 	}
 }
 
-// Process proposes pending work, runs the Raft Ready loop to completion and
-// returns the peer messages to send. Client responses are delivered through
-// their Reply callbacks before Process returns. An error means storage
-// failed and the replica must stop.
+// HasReady reports whether Process has work to do even without new input,
+// because the previous call stopped at MaxApplyPerProcess.
+func (r *Replica) HasReady() bool { return r.rn.HasReady() }
+
+// Process proposes pending work, runs the Raft Ready loop and returns the
+// peer messages to send. It stops once it has applied MaxApplyPerProcess
+// entries; see HasReady. Client responses are delivered through their Reply
+// callbacks before Process returns. An error means storage failed and the
+// replica must stop.
 func (r *Replica) Process(now time.Duration) ([]raft.Message, error) {
 	r.flush(now)
 	var msgs []raft.Message
+	applied := 0
 	for r.rn.HasReady() {
 		rd := r.rn.Ready()
 		if err := r.storage.Save(&rd); err != nil {
@@ -420,6 +439,7 @@ func (r *Replica) Process(now time.Duration) ([]raft.Message, error) {
 				return nil, err
 			}
 		}
+		applied += len(rd.CommittedEntries)
 		for _, rs := range rd.ReadStates {
 			if b := r.reads[rs.Ctx]; b != nil {
 				delete(r.reads, rs.Ctx)
@@ -428,6 +448,9 @@ func (r *Replica) Process(now time.Duration) ([]raft.Message, error) {
 			}
 		}
 		r.rn.Advance(rd)
+		if limit := r.cfg.MaxApplyPerProcess; limit > 0 && applied >= limit {
+			break
+		}
 	}
 	r.serveReads()
 	if err := r.maybeSnapshot(); err != nil {
@@ -439,7 +462,7 @@ func (r *Replica) Process(now time.Duration) ([]raft.Message, error) {
 func (r *Replica) onRole(ss raft.SoftState, now time.Duration) {
 	wasLeader := r.state == raft.StateLeader
 	r.lead, r.state = ss.Lead, ss.State
-	if wasLeader && ss.State != raft.StateLeader {
+	if wasLeader && ss.State != raft.StateLeader && !bugs.On(bugs.AnswerLostEntry) {
 		// Commands proposed in our term may still commit under the next
 		// leader, or may be lost. Either way the client must retry with the
 		// same sequence number; the session table makes that safe.
@@ -478,6 +501,7 @@ func (r *Replica) restore(s *raft.Snapshot) error {
 		}
 	}
 	store.SetApplied(s.Index)
+	r.dupBase += r.store.Duplicates
 	r.store = store
 	r.snapIndex = s.Index
 	if r.cfg.Hooks.OnRestore != nil {
@@ -500,7 +524,7 @@ func (r *Replica) apply(e raft.Entry, now time.Duration) error {
 			if r.bySession[p.key] == p {
 				delete(r.bySession, p.key)
 			}
-			if p.term == e.Term {
+			if p.term == e.Term || bugs.On(bugs.AnswerLostEntry) {
 				r.keel.Committed(now, p.proposedAt)
 				for _, w := range p.waiters {
 					r.answer(w, res)
@@ -525,7 +549,7 @@ func (r *Replica) serveReads() {
 	applied := r.store.Applied()
 	kept := r.readyReads[:0]
 	for _, b := range r.readyReads {
-		if b.index > applied {
+		if b.index > applied && !bugs.On(bugs.ReadBeforeApply) {
 			kept = append(kept, b)
 			continue
 		}
