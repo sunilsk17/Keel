@@ -48,7 +48,7 @@ func newCluster(t *testing.T, n int, mod func(*Config)) *cluster {
 		if cfg.Keel.Priority {
 			disc = Priority
 		}
-		c.inboxes[id] = NewInbox(disc)
+		c.inboxes[id] = NewInbox(disc, 0)
 	}
 	return c
 }
@@ -284,11 +284,27 @@ func TestSnapshotAndRestart(t *testing.T) {
 	}
 }
 
+func TestInboxCapacity(t *testing.T) {
+	peer := Event{Peer: &raft.Message{}}
+	client := Event{Client: &ClientRequest{}}
+	shared := NewInbox(FIFO, 2)
+	if !shared.Push(client) || !shared.Push(client) || shared.Push(peer) {
+		t.Fatal("FIFO inbox: clients should fill the shared queue and crowd out peers")
+	}
+	split := NewInbox(Priority, 2)
+	if !split.Push(client) || !split.Push(client) || split.Push(client) || !split.Push(peer) {
+		t.Fatal("priority inbox: queues should be bounded separately")
+	}
+	if split.Len() != 3 || split.ClientLen() != 2 {
+		t.Fatalf("len=%d clients=%d", split.Len(), split.ClientLen())
+	}
+}
+
 func TestInboxDisciplines(t *testing.T) {
 	peer := func(i uint64) Event { return Event{Peer: &raft.Message{Index: i}} }
 	client := func(i uint64) Event { return Event{Client: &ClientRequest{Req: api.Request{ID: i}}} }
 	order := func(d Discipline) []string {
-		in := NewInbox(d)
+		in := NewInbox(d, 0)
 		in.Push(client(1))
 		in.Push(client(2))
 		in.Push(peer(3))

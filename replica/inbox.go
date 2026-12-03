@@ -63,35 +63,46 @@ type Event struct {
 }
 
 // Inbox holds a node's pending work. It is not safe for concurrent use.
+//
+// An inbox may be bounded, as the buffers between a network and a server
+// always are in practice. Under FIFO the bound applies to the single shared
+// queue, so a flood of client requests can crowd out peer messages; under the
+// other disciplines it applies to each queue separately.
 type Inbox struct {
-	disc    Discipline
-	all     queue[Event]
-	peer    queue[Event]
-	client  queue[Event]
-	turn    bool
-	clients int
+	disc     Discipline
+	capacity int
+	all      queue[Event]
+	peer     queue[Event]
+	client   queue[Event]
+	turn     bool
+	clients  int
 }
 
-// NewInbox returns an empty inbox with the given discipline.
-func NewInbox(d Discipline) *Inbox { return &Inbox{disc: d} }
+// NewInbox returns an empty inbox with the given discipline. capacity bounds
+// the number of queued events as described on Inbox; zero means unbounded.
+func NewInbox(d Discipline, capacity int) *Inbox { return &Inbox{disc: d, capacity: capacity} }
 
 // Discipline returns the inbox's discipline.
 func (in *Inbox) Discipline() Discipline { return in.disc }
 
-// Push adds an event.
-func (in *Inbox) Push(ev Event) {
+// Push adds an event. It reports false, and drops the event, if the queue
+// the event belongs to is full.
+func (in *Inbox) Push(ev Event) bool {
+	q := &in.all
+	if in.disc != FIFO {
+		q = &in.client
+		if ev.Peer != nil {
+			q = &in.peer
+		}
+	}
+	if in.capacity > 0 && q.len() >= in.capacity {
+		return false
+	}
+	q.push(ev)
 	if ev.Client != nil {
 		in.clients++
 	}
-	if in.disc == FIFO {
-		in.all.push(ev)
-		return
-	}
-	if ev.Peer != nil {
-		in.peer.push(ev)
-	} else {
-		in.client.push(ev)
-	}
+	return true
 }
 
 // Pop removes the next event according to the discipline.
