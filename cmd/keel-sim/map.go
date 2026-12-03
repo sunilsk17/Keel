@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/sunilsk17/Keel/sim"
+	"github.com/sunilsk17/Keel/system"
 )
 
 type mapJob struct {
-	system   sim.System
+	system   system.System
 	rate     float64
 	duration time.Duration
 	seed     uint64
@@ -51,7 +52,7 @@ func mapCmd(args []string) error {
 	}
 	var jobs []mapJob
 	for _, spec := range csvList(*systems) {
-		sys, err := sim.ParseSystem(spec)
+		sys, err := system.Parse(spec)
 		if err != nil {
 			return err
 		}
@@ -124,7 +125,7 @@ func runMapJob(j mapJob, kind sim.TriggerKind, factor float64, warmup, observe t
 		Bucket:   100 * time.Millisecond,
 	}
 	sc.Options.Seed = j.seed
-	j.system.Apply(&sc)
+	sc.Use(j.system)
 	res, err := sim.Run(sc)
 	if err != nil {
 		return "", fmt.Errorf("%s rate=%v dur=%v seed=%d: %w", j.system.Name, j.rate, j.duration, j.seed, err)

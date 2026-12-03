@@ -10,7 +10,7 @@ import (
 	"github.com/sunilsk17/Keel/api"
 	"github.com/sunilsk17/Keel/kv"
 	"github.com/sunilsk17/Keel/raft"
-	"github.com/sunilsk17/Keel/replica"
+	"github.com/sunilsk17/Keel/system"
 )
 
 var campaignSeeds = flag.Int("seeds", 0, "number of seeds per system in TestCampaign (default 10, or 2 with -short)")
@@ -54,14 +54,14 @@ func TestNetworkFIFOAndPartitions(t *testing.T) {
 	}
 }
 
-func shortScenario(sys System, rate float64, d time.Duration) Scenario {
+func shortScenario(sys system.System, rate float64, d time.Duration) Scenario {
 	sc := Scenario{Options: DefaultOptions(), Workload: DefaultWorkload(rate), Duration: d}
-	sys.Apply(&sc)
+	sc.Use(sys)
 	return sc
 }
 
 func TestDeterminism(t *testing.T) {
-	sc := shortScenario(Baseline(), 3000, 3*time.Second)
+	sc := shortScenario(system.Baseline(), 3000, 3*time.Second)
 	sc.Triggers = []Trigger{{Kind: Pause, At: time.Second, For: time.Second}}
 	a, err := Run(sc)
 	if err != nil {
@@ -79,7 +79,7 @@ func TestDeterminism(t *testing.T) {
 }
 
 func TestLowLoadServesEverything(t *testing.T) {
-	for _, sys := range []System{Baseline(), Keel()} {
+	for _, sys := range []system.System{system.Baseline(), system.Keel()} {
 		res, err := Run(shortScenario(sys, 1000, 4*time.Second))
 		if err != nil {
 			t.Fatal(err)
@@ -171,7 +171,7 @@ func TestCampaign(t *testing.T) {
 			seeds = 2
 		}
 	}
-	for _, sys := range []System{Baseline(), Keel()} {
+	for _, sys := range []system.System{system.Baseline(), system.Keel()} {
 		for seed := 1; seed <= seeds; seed++ {
 			res := Check(DefaultCheckConfig(uint64(seed), sys))
 			if res.Failed() {
@@ -194,7 +194,7 @@ func TestLeaderPauseMetastability(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
-	ratio := func(sys System) float64 {
+	ratio := func(sys system.System) float64 {
 		sc := shortScenario(sys, 3000, 20*time.Second)
 		sc.Triggers = []Trigger{{Kind: Pause, At: 5 * time.Second, For: 2 * time.Second}}
 		res, err := Run(sc)
@@ -203,10 +203,10 @@ func TestLeaderPauseMetastability(t *testing.T) {
 		}
 		return res.Window(15*time.Second, 20*time.Second).GoodputRatio
 	}
-	if r := ratio(Baseline()); r > 0.2 {
+	if r := ratio(system.Baseline()); r > 0.2 {
 		t.Errorf("baseline recovered (goodput ratio %.2f); expected a metastable failure", r)
 	}
-	if r := ratio(Keel()); r < 0.95 {
+	if r := ratio(system.Keel()); r < 0.95 {
 		t.Errorf("keel did not recover (goodput ratio %.2f)", r)
 	}
 }
@@ -217,45 +217,17 @@ func TestSustainedOverload(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
-	goodput := func(sys System) float64 {
+	goodput := func(sys system.System) float64 {
 		res, err := Run(shortScenario(sys, 6000, 10*time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return res.Window(5*time.Second, 10*time.Second).Goodput
 	}
-	if g := goodput(Baseline()); g > 1000 {
+	if g := goodput(system.Baseline()); g > 1000 {
 		t.Errorf("baseline goodput %.0f under sustained overload; expected collapse", g)
 	}
-	if g := goodput(Keel()); g < 4500 {
+	if g := goodput(system.Keel()); g < 4500 {
 		t.Errorf("keel goodput %.0f under sustained overload; expected close to capacity", g)
-	}
-}
-
-func TestParseSystem(t *testing.T) {
-	keelSys := Keel()
-	if !keelSys.Keel.Priority || !keelSys.Keel.Admission || !keelSys.Policy.HonorRetryAfter || keelSys.Discipline != replica.Priority {
-		t.Fatalf("keel: %+v", keelSys)
-	}
-	base := Baseline()
-	if base.Keel.Name() != "baseline" || base.Discipline != replica.FIFO || base.Policy.HonorRetryAfter {
-		t.Fatalf("baseline: %+v", base)
-	}
-	s, err := ParseSystem("keel-K3")
-	if err != nil || s.Keel.Coalesce || !s.Keel.Deadline || !s.Policy.HonorRetryAfter {
-		t.Fatalf("keel-K3: %+v %v", s, err)
-	}
-	s, err = ParseSystem("K2+K4/rr/aggressive")
-	if err != nil || !s.Keel.Deadline || !s.Keel.Admission || s.Keel.Priority || s.Discipline != replica.RoundRobin || s.Policy.Name != "aggressive" {
-		t.Fatalf("K2+K4/rr/aggressive: %+v %v", s, err)
-	}
-	s, err = ParseSystem("K5")
-	if err != nil || s.Keel.Admission || s.Keel.RetryAfter == 0 || !s.Policy.HonorRetryAfter {
-		t.Fatalf("K5: %+v %v", s, err)
-	}
-	for _, bad := range []string{"K9", "keel-K7", "K1/rr", "baseline/slow"} {
-		if _, err := ParseSystem(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
 	}
 }

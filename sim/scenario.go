@@ -8,6 +8,7 @@ import (
 	"github.com/sunilsk17/Keel/kv"
 	"github.com/sunilsk17/Keel/raft"
 	"github.com/sunilsk17/Keel/replica"
+	"github.com/sunilsk17/Keel/system"
 )
 
 // TriggerKind is a kind of transient event that pushes a system towards
@@ -68,6 +69,13 @@ type Scenario struct {
 	Triggers []Trigger
 	// Bucket is the width of the timeline's intervals.
 	Bucket time.Duration
+}
+
+// Use configures the scenario for a system.
+func (sc *Scenario) Use(sys system.System) {
+	sc.Options.Replica.Keel = sys.Keel
+	sc.Options.Discipline = sys.Discipline
+	sc.Workload.Policy = sys.Policy
 }
 
 // Result is the outcome of a performance run.

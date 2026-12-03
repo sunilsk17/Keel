@@ -9,6 +9,7 @@ import (
 
 	"github.com/sunilsk17/Keel/lincheck"
 	"github.com/sunilsk17/Keel/raft"
+	"github.com/sunilsk17/Keel/system"
 )
 
 // CheckConfig describes one randomized correctness run: a cluster under a
@@ -16,7 +17,7 @@ import (
 // simulator has.
 type CheckConfig struct {
 	Seed   uint64
-	System System
+	System system.System
 	// Faults is how long faults are injected. Afterwards every fault is
 	// repaired and the cluster must make progress again within Settle.
 	Faults time.Duration
@@ -33,7 +34,7 @@ type CheckConfig struct {
 
 // DefaultCheckConfig returns the configuration used by the test suite and
 // the keel-sim check command.
-func DefaultCheckConfig(seed uint64, sys System) CheckConfig {
+func DefaultCheckConfig(seed uint64, sys system.System) CheckConfig {
 	return CheckConfig{
 		Seed: seed, System: sys,
 		Faults: 6 * time.Second, Settle: 8 * time.Second, FaultEvery: 150 * time.Millisecond,

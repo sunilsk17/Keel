@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sunilsk17/Keel/sim"
+	"github.com/sunilsk17/Keel/system"
 )
 
 // triggerFlag collects -trigger kind:at:for[:factor] values.
@@ -55,7 +56,7 @@ func defaultFactor(k sim.TriggerKind) float64 {
 
 func runCmd(args []string) error {
 	fs := newFlags("run")
-	system := fs.String("system", "baseline", "system specification (see sim.ParseSystem)")
+	spec := fs.String("system", "baseline", "system specification (see sim.ParseSystem)")
 	rate := fs.Float64("rate", 3000, "offered load, operations per second")
 	duration := fs.Duration("duration", 30*time.Second, "length of the run after the first election")
 	seed := fs.Uint64("seed", 1, "random seed")
@@ -66,7 +67,7 @@ func runCmd(args []string) error {
 	fs.Var(&triggers, "trigger", "transient trigger kind:at:for[:factor], repeatable; kinds: spike, pause, crash, slowdisk, slowcpu, isolate")
 	fs.Parse(args)
 
-	sys, err := sim.ParseSystem(*system)
+	sys, err := system.Parse(*spec)
 	if err != nil {
 		return err
 	}
@@ -79,7 +80,7 @@ func runCmd(args []string) error {
 	}
 	sc.Options.Seed = *seed
 	sc.Workload.WriteFraction = *writes
-	sys.Apply(&sc)
+	sc.Use(sys)
 	start := time.Now()
 	res, err := sim.Run(sc)
 	if err != nil {

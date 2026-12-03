@@ -1,4 +1,8 @@
-package sim
+// Package system names the configurations the experiments compare: which
+// Keel mechanisms a replica runs, how its inbox is scheduled, and how its
+// clients retry. The simulator and the real server parse the same
+// specifications, so an experiment means the same thing in both.
+package system
 
 import (
 	"fmt"
@@ -19,28 +23,21 @@ type System struct {
 
 // Baseline is Raft without overload control: a single FIFO event loop and
 // clients that back off exponentially.
-func Baseline() System { return mustSystem("baseline") }
+func Baseline() System { return mustParse("baseline") }
 
 // Keel is Raft with every Keel mechanism, including clients that honor
 // retry hints.
-func Keel() System { return mustSystem("keel") }
+func Keel() System { return mustParse("keel") }
 
-func mustSystem(spec string) System {
-	s, err := ParseSystem(spec)
+func mustParse(spec string) System {
+	s, err := Parse(spec)
 	if err != nil {
 		panic(err)
 	}
 	return s
 }
 
-// Apply configures a scenario for the system.
-func (s System) Apply(sc *Scenario) {
-	sc.Options.Replica.Keel = s.Keel
-	sc.Options.Discipline = s.Discipline
-	sc.Workload.Policy = s.Policy
-}
-
-// ParseSystem builds a system from a specification:
+// Parse builds a system from a specification:
 //
 //	baseline        no mechanism; FIFO inbox; backoff clients
 //	keel            every mechanism, K1 through K5
@@ -52,7 +49,7 @@ func (s System) Apply(sc *Scenario) {
 // "/rr" uses a round-robin inbox instead of FIFO when K1 is off, and a
 // suffix "/aggressive", "/backoff" or "/pushback" overrides the client
 // policy, for example "baseline/rr/aggressive".
-func ParseSystem(spec string) (System, error) {
+func Parse(spec string) (System, error) {
 	parts := strings.Split(spec, "/")
 	on := map[string]bool{}
 	all := []string{"K1", "K2", "K3", "K4", "K5"}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sunilsk17/Keel/lincheck"
 	"github.com/sunilsk17/Keel/sim"
+	"github.com/sunilsk17/Keel/system"
 )
 
 func checkCmd(args []string) error {
@@ -22,12 +23,12 @@ func checkCmd(args []string) error {
 	fs.Parse(args)
 
 	type job struct {
-		sys  sim.System
+		sys  system.System
 		seed uint64
 	}
 	var jobs []job
 	for _, spec := range csvList(*systems) {
-		sys, err := sim.ParseSystem(spec)
+		sys, err := system.Parse(spec)
 		if err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sunilsk17/Keel/internal/bugs"
+	"github.com/sunilsk17/Keel/system"
 )
 
 // TestOraclesCatchSeededBugs enables each deliberate bug in turn and runs
@@ -29,7 +30,7 @@ func TestOraclesCatchSeededBugs(t *testing.T) {
 			runs := 0
 			for seed := uint64(1); seed <= maxSeeds; seed++ {
 				runs++
-				res := Check(DefaultCheckConfig(seed, Baseline()))
+				res := Check(DefaultCheckConfig(seed, system.Baseline()))
 				if !res.Failed() {
 					continue
 				}
