@@ -1,1 +1,1 @@
-2000 runs, 0 failed, 3 inconclusive; 27368490 operations (39533 pending), 56229 faults, 9339 elections; 2m57s
+2000 runs, 0 failed, 3 inconclusive; 27368614 operations (39558 pending), 56210 faults, 9340 elections; 3m18s

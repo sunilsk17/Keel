@@ -19,9 +19,11 @@ randomness is drawn from seeded generators:
 - arrivals, keys and backoff jitter in the workload;
 - latency jitter and faults in the network.
 
-Events at the same instant run in the order they were scheduled. Two runs
-of the same scenario produce identical results; `TestDeterminism` checks
-this. A failing campaign seed therefore replays exactly, with a full trace.
+Events at the same instant run in the order they were scheduled, and no
+decision depends on Go's map iteration order. Two runs of the same scenario
+produce identical results; `TestDeterminism` and `TestCampaignDeterminism`
+check this. A failing campaign seed therefore replays exactly, with a full
+trace.
 
 ## Node model
 

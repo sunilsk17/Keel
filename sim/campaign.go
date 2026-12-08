@@ -48,8 +48,8 @@ func DefaultCheckConfig(seed uint64, sys system.System) CheckConfig {
 // CheckResult is the outcome of a correctness run.
 type CheckResult struct {
 	Seed uint64
-	// Violations lists safety and liveness failures. Empty means the run
-	// passed.
+	// Violations lists safety and liveness failures in the order they were
+	// found. Empty means the run passed.
 	Violations []string
 	// Linearizability is the verdict on the client history.
 	Linearizability lincheck.Verdict
@@ -444,7 +444,9 @@ func checkConvergence(c *Cluster, res *CheckResult) {
 }
 
 func finishCheck(c *Cluster, res *CheckResult, history []lincheck.KVOp, cfg CheckConfig) *CheckResult {
-	res.Violations = append(res.Violations, c.Violations()...)
+	// The oracles that watch the run fired before anything found once it
+	// stopped, so they go first: the list is in the order the oracles fired.
+	res.Violations = slices.Concat(c.Violations(), res.Violations)
 	res.Events = c.Events()
 	res.Ops = len(history)
 	for _, op := range history {
