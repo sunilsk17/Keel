@@ -2,8 +2,8 @@
 
 `sim/` is a discrete-event simulator that runs real `replica.Replica`
 objects on a virtual clock. Only the clock, the network and the disk are
-simulated. Raft, the state machine, request tracking and Keel are the
-production code.
+simulated. Raft, the state machine, request tracking and Keel are the same
+code the TCP server runs.
 
 The simulator has two uses. Performance scenarios measure how a cluster
 behaves under load and triggers (`keel-sim run` and `keel-sim map`).
@@ -113,8 +113,10 @@ of `keel-sim run` output:
 `keel-sim map` reduces each run to one row. Its main column is
 `ratio_after`: goodput divided by offered load over the last 5 s of the
 run, which starts 15 s after the trigger ends. A ratio near zero is a
-metastable failure. `recovered` and `recovery_s` say whether, and how soon
-after the trigger, goodput was back above 90% of offered load for 3 s.
+metastable failure. `recovery_s` is the time from the end of the trigger
+after which every one-second window kept goodput at 90% of offered load or
+more, or -1 if goodput did not hold there for the last 3 s. `recovered` is true when that time leaves at least 3 s before the end
+of the run and `ratio_after` is at least 0.9.
 
 ## Correctness tooling
 
@@ -191,8 +193,8 @@ unlikely to produce:
 ### Seeded bugs
 
 `internal/bugs` holds switches for seven deliberate bugs, which only builds
-with the `simbugs` tag can turn on. `TestOracles` turns them on one at a
-time. For each bug it runs campaign seeds until an oracle fires (at most
+with the `simbugs` tag can turn on. `TestOraclesCatchSeededBugs` turns
+them on one at a time. For each bug it runs campaign seeds until an oracle fires (at most
 300), and then runs the directed scenarios:
 
 ```sh

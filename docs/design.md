@@ -175,8 +175,9 @@ server parse the same names:
 | Name | Meaning |
 |---|---|
 | `baseline` | No mechanism, FIFO inbox, `backoff` clients |
-| `keel` | K1 to K5 |
+| `keel` | K1 to K5, `pushback` clients |
 | `K2+K4` | The baseline plus the listed mechanisms |
 | `keel-K3` | Every mechanism except the listed ones |
 | `.../rr` | Round-robin inbox instead of FIFO (when K1 is off) |
 | `.../aggressive`, `.../backoff`, `.../pushback` | Override the client policy |
+| `.../target=40ms` | Set both K4 targets (when K4 is on) |

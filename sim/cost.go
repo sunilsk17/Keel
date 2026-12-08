@@ -41,9 +41,9 @@ type CostModel struct {
 	Batch int
 }
 
-// DefaultCost returns the calibrated cost model. With it a three-node
-// cluster saturates at roughly 5,000 writes per second, limited by the
-// leader's CPU.
+// DefaultCost returns the cost model used by the experiments. With it a
+// three-node cluster saturates at roughly 5,000 writes per second, limited
+// by the leader's CPU.
 func DefaultCost() CostModel {
 	return CostModel{
 		Iteration: 5 * time.Microsecond,

@@ -134,5 +134,9 @@ bin/keel-load -rate 2000 -duration 40s -trigger pause:10s:0.4s -out pause.csv
 `-trigger pause:AT:FOR` stops the leader's process with `SIGSTOP` at `AT`
 and resumes it with `SIGCONT` after `FOR`. This requires the nodes to run
 on the same machine as `keel-load`. `-trigger spike:AT:FOR:F` multiplies
-the offered load by F for `FOR`. The CSV columns match those of the
-simulator (see [simulator.md](simulator.md#metrics)).
+the offered load by F for `FOR`. The CSV columns are those of the
+simulator (see [simulator.md](simulator.md#metrics)) with three
+differences: `leader_cpu` is the leader process's measured CPU use in place
+of `leader_util`, `timeouts` counts attempts that got no response, and
+there is no `late` column, because a server cannot tell when a client has
+given up.
