@@ -187,6 +187,27 @@ func TestCampaign(t *testing.T) {
 	}
 }
 
+// TestCampaignDeterminism checks that a campaign run is a function of its
+// seed, so that a failing seed replays exactly. Leadership changes are
+// where this breaks most easily: a deposed leader answers every request it
+// still holds, and the order of those answers must not depend on map
+// iteration.
+func TestCampaignDeterminism(t *testing.T) {
+	seeds := 8
+	if testing.Short() {
+		seeds = 3
+	}
+	for _, sys := range []system.System{system.Baseline(), system.Keel()} {
+		for seed := uint64(1); seed <= uint64(seeds); seed++ {
+			a := Check(DefaultCheckConfig(seed, sys))
+			b := Check(DefaultCheckConfig(seed, sys))
+			if !reflect.DeepEqual(a, b) {
+				t.Errorf("%s seed %d: two runs with the same seed differ", sys.Name, seed)
+			}
+		}
+	}
+}
+
 // TestLeaderPauseMetastability checks the main result: at 80%
 // of capacity, a 2 s leader pause leaves the baseline in a sustained
 // failure after the trigger has ended, while Keel recovers. (At 60-70% of

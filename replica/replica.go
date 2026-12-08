@@ -22,7 +22,9 @@ package replica
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/sunilsk17/Keel/api"
@@ -466,16 +468,19 @@ func (r *Replica) onRole(ss raft.SoftState, now time.Duration) {
 		// Commands proposed in our term may still commit under the next
 		// leader, or may be lost. Either way the client must retry with the
 		// same sequence number; the session table makes that safe.
-		for idx, p := range r.byIndex {
-			for _, w := range p.waiters {
+		//
+		// The answers go out in index order, not map order, so that a
+		// simulated run stays a function of its seed.
+		for _, idx := range slices.Sorted(maps.Keys(r.byIndex)) {
+			for _, w := range r.byIndex[idx].waiters {
 				r.abandon(w)
 			}
 			delete(r.byIndex, idx)
 		}
 		clear(r.bySession)
 		r.keel.Abandoned(r.keel.Inflight())
-		for ctx, b := range r.reads {
-			for _, rd := range b.reads {
+		for _, ctx := range slices.Sorted(maps.Keys(r.reads)) {
+			for _, rd := range r.reads[ctx].reads {
 				r.abandon(rd.waiter)
 			}
 			delete(r.reads, ctx)
