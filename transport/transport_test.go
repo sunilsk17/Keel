@@ -2,6 +2,7 @@ package transport
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,13 @@ func (in *inbox) len() int {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return len(in.msgs)
+}
+
+// received returns a copy of the messages delivered so far.
+func (in *inbox) received() []raft.Message {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.msgs)
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -59,7 +67,7 @@ func TestSendAndReceiveInOrder(t *testing.T) {
 		}
 	}
 	waitFor(t, func() bool { return in2.len() == n })
-	for i, m := range in2.msgs {
+	for i, m := range in2.received() {
 		if m.Index != uint64(i) || string(m.Entries[0].Data) != fmt.Sprint(i) {
 			t.Fatalf("message %d: %+v", i, m)
 		}
@@ -126,7 +134,7 @@ func TestRejectsMisaddressedMessages(t *testing.T) {
 		t1.Send([]raft.Message{{Type: raft.MsgHeartbeat, From: 1, To: 2}})
 		return in2.len() > 0
 	})
-	for _, m := range in2.msgs {
+	for _, m := range in2.received() {
 		if m.From != 1 {
 			t.Fatalf("delivered forged message %+v", m)
 		}
